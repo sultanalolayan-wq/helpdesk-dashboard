@@ -36,7 +36,7 @@ nav.tabs a.util{color:var(--ter);font-weight:500}nav.tabs a.util[aria-current]{c
 details.fd>summary{display:none}
 select,input,button{font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;min-height:32px;padding:4px 8px}
 select.on{border-color:var(--acc);background:var(--accL);color:var(--acc);font-weight:600}
-button{cursor:pointer;font-weight:600;padding:4px 12px}button:disabled{opacity:.45;cursor:default}
+button{cursor:pointer;font-weight:600;padding:4px 12px}button:disabled,button[aria-disabled="true"]{opacity:.45;cursor:default}
 button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}button.link{border:0;background:none;color:var(--acc);padding:4px 6px}
 button.link[hidden]{display:none}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
@@ -254,7 +254,7 @@ function render(){
  const na=act.filter(Boolean).length;$('#reset').hidden=!na;$('#fcount').textContent=na?na+' active':'';
  document.querySelectorAll('#tabs a').forEach(a=>a.toggleAttribute('aria-current',a.dataset.v==S.v));
  F=filt();
- if(!F.length&&S.v!='data'&&S.v!='ai'){$('#view').innerHTML='<div class="card empty"><h2>No requests match these filters</h2><p>Widen the period or reset the filters.</p><button class="pri" data-f="reset">Reset filters</button></div>';return}
+ if(!F.length&&S.v!='data'&&S.v!='ai'&&S.v!='okr'){$('#view').innerHTML='<div class="card empty"><h2>No requests match these filters</h2><p>Widen the period or reset the filters.</p><button class="pri" data-f="reset">Reset filters</button></div>';return}
  ({overview,okr,services,team,ops,requesters,audit,ai,data})[S.v]();
 }
 // ---------- shared metrics ----------
@@ -744,26 +744,30 @@ function agentSlide(p,logo,d,r){const s=p.addSlide(),g=r.g,ranked=d.R2.rows.filt
 async function buildSlides(which,msg){const set=t=>{if(msg)msg.textContent=t};
  set('Loading the slide builder…');let P;try{P=await loadPptx()}catch(e){set(e.message);return}
  set('Building slides…');const d=slideData(),logo=await logoPng(),p=new P();p.layout='LAYOUT_WIDE';p.title='Help desk performance';p.company='Petrolube';
- let name,extra=0;
+ let name,extra=0,note='';
  if(which=='team'){teamSlide(p,logo,d);name='team'}
- else if(which=='okr'){okrSlide(p,logo);name='goals-okrs'}
- else if(which=='all'){teamSlide(p,logo,d);if(okrForDeck()){okrSlide(p,logo);extra=1}d.agents.forEach(r=>agentSlide(p,logo,d,r));name='team-and-agents'}
+ else if(which=='okr'){if(!okrForDeck()){set(OKR.st=='wait'||OKR.st=='slow'?'The OKRs are still loading; try again in a moment.':'No OKRs yet: start them on the Goals & OKRs tab.');return}okrSlide(p,logo);name='goals-okrs'}
+ else if(which=='all'){teamSlide(p,logo,d);if(okrForDeck()){okrSlide(p,logo);extra=1}else note=OKR.st=='wait'||OKR.st=='slow'?' The OKR slide was left out because the OKRs are still loading.':' There are no OKRs yet, so the OKR slide was left out.';d.agents.forEach(r=>agentSlide(p,logo,d,r));name='team-and-agents'}
  else{const r=d.agents.find(x=>x.a==+which);if(!r){set('No requests for this agent in the current filter.');return}agentSlide(p,logo,d,r);name=r.n.replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').toLowerCase()}
  const blob=await p.write({outputType:'blob'}),fn=`helpdesk-${name}-${d.scope.replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').toLowerCase()}.pptx`;
  try{if(await saveFile(fn,blob)!='saved'){set('Downloads are not available in this view. Open the dashboard in a browser to save slides.');return}
- set(`Saved ${which=='all'?1+extra+d.agents.length+' slides':'the slide'}.`)}
+ set(`Saved ${which=='all'?1+extra+d.agents.length+' slides':'the slide'}.${note}`)}
  catch(e){set(e?.code=='declined'?'Download was declined.':e?.code=='rate_limited'?'Another download is waiting; try again in a moment.':'Could not save the slide'+(e?.message?': '+e.message:'.'))}}
 
 function slideBar(){setTimeout(bindSlideBar);const ags=[...group(filt({ag:-1}),r=>r.a)].map(([a,rs])=>[a,D.agents[a],rs.length]).sort((x,y)=>y[2]-x[2]);
  return`<section class="card slidebar"><div class="row" style="gap:10px;flex-wrap:wrap;align-items:center"><b style="font-size:14px">Performance slides</b><span class="sm mut">PowerPoint, same theme and numbers as this dashboard, for the current period and filters</span>
  <span style="flex:1"></span><label class="sr" for="slSel">Slide to download</label><select id="slSel"><option value="team">Team overview</option><option value="okr"${S.v=='okr'?' selected':''}>Goals &amp; OKRs</option>${ags.map(([a,n])=>`<option value="${a}"${S.ag==a?' selected':''}>${esc(n)}</option>`).join('')}<option value="all">All: team, goals &amp; OKRs, every agent</option></select>
- <button class="pri" id="slGo">Download slide</button><span id="slMsg" class="xs mut" aria-live="polite"></span></div></section>`}
-function bindSlideBar(){const b=$('#slGo');if(!b)return;const sel=$('#slSel');const lab=()=>b.textContent=sel.value=='all'?'Download slides':'Download slide';sel.onchange=lab;lab();
- b.onclick=async()=>{b.disabled=true;try{await buildSlides(sel.value,$('#slMsg'))}catch(e){$('#slMsg').textContent='Could not build the slide: '+(e?.message||e);console.error(e)}finally{b.disabled=false}}}
+ <button class="pri" id="slGo">Download slide</button>${S.v=='overview'?'<button id="slOkr">Download OKR slide</button>':''}<span id="slMsg" class="xs mut" aria-live="polite"></span></div></section>`}
+function bindSlideBar(){const b=$('#slGo');if(!b)return;const ok=$('#slOkr'),sel=$('#slSel'),msg=$('#slMsg');
+ const busy=on=>[b,ok].forEach(x=>{if(x){if(on)x.setAttribute('aria-disabled','true');else x.removeAttribute('aria-disabled')}});
+ const run=async w=>{if(b.getAttribute('aria-disabled')=='true')return;busy(true);try{await buildSlides(w,msg)}catch(e){msg.textContent='Could not build the slide: '+(e?.message||e);console.error(e)}finally{busy(false)}};
+ const lab=()=>b.textContent=sel.value=='all'?'Download slides':'Download slide';sel.onchange=lab;lab();
+ b.onclick=()=>run(sel.value);if(ok)ok.onclick=()=>run('okr')}
 
-// ---------- GOALS & OKRs (Google-style: objectives, 2–4 measurable key results, scored 0–1, 0.7 = success) ----------
-// Key results are stored in the artifact's shared db (collection "okr"): objectives {type:'o'} and key results {type:'k'}.
-// Values for data-backed key results are measured live from the dashboard, team-wide, over the selected period.
+// ---------- GOALS & OKRs (Google-style: objectives, 2–5 measurable key results, scored 0–1) ----------
+// Stored in the artifact's shared db, collection "okr": objectives {type:'o'}, key results {type:'k'}, one settings doc "meta" {type:'m'}.
+// Data-backed key results are measured live from the dashboard, team-wide, over the selected period.
+// Stretch key results: 0.7+ is success. Committed key results (an agreed SLA, for example): only 1.0 is success.
 const OKM=[
  {k:'sla',l:'SLA compliance (verified)',u:'%',dir:1},
  {k:'urg',l:'Urgent requests on time',u:'%',dir:1},
@@ -772,21 +776,25 @@ const OKM=[
  {k:'half',l:'Finished in under half the SLA time',u:'%',dir:1},
  {k:'sev',l:'Requests over 2× the SLA time',u:'%',dir:-1},
  {k:'breach',l:'Verified breach rate',u:'%',dir:-1},
+ {k:'rep',l:'Repeat requests within 3 days',u:'%',dir:-1},
  {k:'cov',l:'Requests with timestamps',u:'%',dir:1},
  {k:'fast',l:'Closed within 1 minute of logging',u:'%',dir:-1},
  {k:'nosla',l:'Requests with no SLA defined',u:'%',dir:-1},
  {k:'load',l:'Largest agent share of Urgent & High work',u:'%',dir:-1},
- {k:'a85',l:'Agents scoring 85%+ on Urgent & High',u:'',dir:1},
+ {k:'a85p',l:'Ranked agents scoring 85%+ on Urgent & High',u:'%',dir:1},
+ {k:'a85',l:'Number of agents scoring 85%+ on Urgent & High',u:'',dir:1},
  {k:'kp',l:'Services run by one agent (90%+ of the work)',u:'',dir:-1},
  {k:'manual',l:'Entered by hand',u:'',dir:0}];
 const OKMK=Object.fromEntries(OKM.map(m=>[m.k,m]));
-// suggested starting set, offered only on an explicit click when nothing is stored
+// suggested starting set, offered only on an explicit click when nothing is stored; baselines come from the live figures
+// [title, metric, target, owner, kind]
 const OKR_DRAFT=[
- {t:'Keep our SLA promise',ow:'Help desk lead',k:[['SLA compliance at 90% (verified)','sla',81.9,90,'Help desk lead'],['95% of Urgent requests on time','urg',83.8,95,'Team lead'],['16 of 20 services meet the 90% target','svc',25,80,'Service owners']]},
- {t:'Make the data trustworthy',ow:'System admin',k:[['95% of requests carry timestamps','cov',61.2,95,'System admin'],['No more than 5% closed within 1 minute of logging','fast',23.6,5,'Team lead'],['No more than 3% take over twice the SLA time','sev',8.7,3,'Team lead']]},
- {t:'Build a resilient team',ow:'Help desk lead',k:[['No agent carries more than 30% of Urgent & High work','load',45.6,30,'Help desk lead'],['Every ranked agent scores 85%+ on Urgent & High','a85',null,7,'Team lead'],['No service depends on a single agent (trained backup in place)','kp',null,0,'Help desk lead']]}];
+ {t:'Keep our SLA promise',ow:'Help desk lead',k:[['SLA compliance at 90% (verified)','sla',90,'Help desk lead','committed'],['90% of Urgent requests on time','urg',90,'Team lead','committed'],['80% of services meet the 90% target','svc',80,'Service owners','stretch'],['No more than 3% take over twice the SLA time','sev',3,'Team lead','stretch'],['No more than 3% of requesters come back within 3 days','rep',3,'Help desk lead','stretch']]},
+ {t:'Make the data trustworthy',ow:'System admin',k:[['95% of requests carry timestamps','cov',95,'System admin','stretch'],['No more than 5% closed within 1 minute of logging','fast',5,'Team lead','stretch'],['No more than 3% of requests without an SLA','nosla',3,'Help desk lead','stretch']]},
+ {t:'Build a resilient team',ow:'Help desk lead',k:[['No agent carries more than 30% of Urgent & High work','load',30,'Help desk lead','stretch'],['Every ranked agent scores 85%+ on Urgent & High','a85p',100,'Team lead','stretch'],['No service depends on a single agent','kp',0,'Help desk lead','stretch']]}];
+const OKR_META0={cycle:'2027',basePeriod:''};
 
-const OKR={st:'wait',o:[],k:[],db:null,can:null,edit:false,msg:'',dirty:false,q:new Map(),confirm:''};
+const OKR={st:'wait',had:false,o:[],k:[],meta:null,db:null,can:null,edit:false,msg:'',dirty:false,q:new Map(),confirm:''};
 let okrTimer=null;
 function okrBoot(){(async()=>{
  const host=typeof window.claude!='undefined'&&window.claude&&typeof window.claude.use=='function';
@@ -796,49 +804,72 @@ function okrBoot(){(async()=>{
  if(!db){clearTimeout(okrTimer);OKR.st='none';okrRefresh();return}
  OKR.db=db;
  try{const u=await window.claude.use('user');if(u&&typeof u.can=='function')OKR.can=await u.can('data.write')}catch(e){}
- db.collection('okr').onSnapshot(s=>{
-  const all=s.docs.map(d=>({id:d.id,...d.data()}));
+ try{db.collection('okr').onSnapshot(s=>{
+  const all=s.docs.map(d=>({...d.data(),id:d.id}));
   OKR.o=all.filter(x=>x.type=='o').sort((a,b)=>(a.order??0)-(b.order??0));
   OKR.k=all.filter(x=>x.type=='k').sort((a,b)=>(a.order??0)-(b.order??0));
-  if(!s.metadata.fromCache||all.length){clearTimeout(okrTimer);OKR.st='ready'}
-  okrRefresh()},e=>{clearTimeout(okrTimer);OKR.st='error';OKR.msg=e?.code||'';okrRefresh()});
+  OKR.meta=all.find(x=>x.type=='m')||null;
+  if(!s.metadata.fromCache||all.length){clearTimeout(okrTimer);OKR.st='ready';OKR.had=true}
+  okrRefresh()},e=>{clearTimeout(okrTimer);OKR.st='error';OKR.msg='The connection to the saved OKRs was lost'+(OKR.had?'; showing the last saved version.':'.');okrRefresh()})}
+ catch(e){clearTimeout(okrTimer);OKR.st='error';okrRefresh()}
 })()}
+// the suggested draft is shown only where nothing saved can be shown
+const okrIsDraft=()=>OKR.st=='none'||(OKR.st=='error'&&!OKR.had);
+const okrMeta=()=>({...OKR_META0,...(okrIsDraft()?{basePeriod:scopeText()}:OKR.meta||{})});
 // re-render only when the OKR tab is open and nobody is typing in it
-function okrRefresh(){if(S.v!='okr'||!D)return;const a=document.activeElement;if(a&&a.closest&&a.closest('#okrv')&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)){OKR.dirty=true;return}render()}
+function okrRefresh(){if(S.v!='okr'||!D)return;const a=document.activeElement;if(a&&a.closest&&a.closest('#okrv')&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)){OKR.dirty=true;return}okrRender()}
+// re-render and put keyboard focus back on the same control (or on sel)
+function okrRender(sel){const a=document.activeElement;let k=sel||null;
+ if(!k&&a&&a.closest&&a.closest('#okrv')){k=a.id?'#'+a.id:a.dataset?.okdel?`[data-okdel="${a.dataset.okdel}"]`:a.dataset?.okr?`[data-okr="${a.dataset.okr}"][data-fd="${a.dataset.fd}"]`:a.dataset?.okaddk?`[data-okaddk="${a.dataset.okaddk}"]`:a.dataset?.okbase?`[data-okbase="${a.dataset.okbase}"]`:null}
+ render();if(k){try{$(k)?.focus()}catch(e){}}}
 
-function okrValues(){const keep=S.ag,keepF=F;S.ag=-1;F=filt();try{
- const VF=VR?vfilt():null,c=exCtx(F,VF),R2=priRanking();
- return{sla:c.sla,urg:c.urg,high:c.high,svc:c.svc,half:c.half,sev:c.sev,breach:c.sla!=null?100-c.sla:null,cov:c.cov,fast:c.fast,nosla:c.nosla,load:c.load,kp:c.kp,
-  a85:R2.rows.filter(r=>r.ranked).length?R2.rows.filter(r=>r.ranked&&r.score>=85).length:null,a85n:R2.rows.filter(r=>r.ranked).length}}finally{S.ag=keep;F=keepF}}
+function okrValues(){const keep=S.ag,keepF=F;try{S.ag=-1;F=filt();
+ const VF=VR?vfilt():null,c=exCtx(F,VF),R2=priRanking(),rk=R2.rows.filter(r=>r.ranked),hi=rk.filter(r=>r.score>=85).length;
+ return{sla:c.sla,urg:c.urg,high:c.high,svc:c.svc,half:c.half,sev:c.sev,breach:c.sla!=null?100-c.sla:null,rep:c.rep,cov:c.cov,fast:c.fast,nosla:c.nosla,load:c.load,kp:c.kp,
+  a85:rk.length?hi:null,a85p:rk.length?100*hi/rk.length:null,a85n:rk.length}}finally{S.ag=keep;F=keepF}}
 const okrNum=v=>v==null||v===''||isNaN(+v)?null:+v;
 function okrCur(kr,V){return kr.metric=='manual'||!OKMK[kr.metric]?okrNum(kr.value):V[kr.metric]??null}
 function okrScore(kr,V){const b=okrNum(kr.base),t=okrNum(kr.target),c=okrCur(kr,V);if(b==null||t==null||c==null)return null;
  if(t==b){const d=OKMK[kr.metric]?.dir||1;return(d>0?c>=t:c<=t)?1:0}
  return Math.max(0,Math.min(1,(c-b)/(t-b)))}
-const okrCol=s=>s==null?'na':s>=.7?'good':s>=.4?'watch':'bad';
-const okrSC=s=>s==null?'var(--ter)':s>=.7?'var(--ok)':s>=.4?'var(--warn)':'var(--bad)';
+// bands: 'base' = cycle not started (every value still at its baseline)
+function okrBand(s,kind,started){if(s==null)return'na';s=Math.round(s*100)/100;if(!started)return'base';if(kind=='committed')return s>=1?'good':s>=.7?'watch':'bad';return s>=.7?'good':s>=.4?'watch':'bad'}
+const OKB={good:['on track','var(--ok)'],watch:['progressing','var(--warn)'],bad:['off track','var(--bad)'],base:['baseline set','var(--ter)'],na:['not available','var(--ter)']};
+const okrSC=b=>OKB[b][1],okrWord=b=>OKB[b][0];
 const okrF=(v,kr)=>{if(v==null||v==='')return'Not available';const m=OKMK[kr.metric]||OKMK.manual,n=+v;const s=Math.abs(n)>=100||Number.isInteger(n)?fmtN(Math.round(n*10)/10):n.toFixed(1);return s+(m.u||'')};
+const okrS=s=>s==null?'n/a':s.toFixed(2);
 const okrAvg=a=>{const x=a.filter(v=>v!=null);return x.length?x.reduce((s,v)=>s+v,0)/x.length:null};
-function okrModel(){const V=okrValues();const objs=OKR.o.map(o=>{const ks=OKR.k.filter(k=>k.o==o.id).map(k=>({...k,cur:okrCur(k,V),sc:okrScore(k,V)}));return{...o,ks,sc:okrAvg(ks.map(k=>k.sc))}});
- const all=objs.flatMap(o=>o.ks);return{V,objs,all,sc:okrAvg(objs.map(o=>o.sc)),on:all.filter(k=>k.sc!=null&&k.sc>=.7).length,mid:all.filter(k=>k.sc!=null&&k.sc>=.4&&k.sc<.7).length,off:all.filter(k=>k.sc!=null&&k.sc<.4).length,na:all.filter(k=>k.sc==null).length}}
-const okrB=(b,m,V)=>b!=null?b:V[m]!=null?Math.round(V[m]*10)/10:null;
-function okrDraftModel(){const V=okrValues();OKR.o=OKR_DRAFT.map((o,i)=>({id:'d'+i,type:'o',title:o.t,owner:o.ow,order:i}));OKR.k=OKR_DRAFT.flatMap((o,i)=>o.k.map(([t,m,b,g,ow],j)=>({id:`d${i}k${j}`,type:'k',o:'d'+i,title:t,metric:m,base:okrB(b,m,V),target:g,owner:ow,order:j,value:m=='manual'?0:''})));return V}
+const okrDate=iso=>{const d=iso?new Date(iso):null;return d&&!isNaN(d)?`${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`:''};
+const okrLatest=xs=>xs.map(x=>x.updated).filter(Boolean).sort().at(-1)||'';
+function okrModel(){const V=okrValues();
+ let objs=OKR.o.map(o=>{const ks=OKR.k.filter(k=>k.o==o.id).map(k=>({...k,kind:k.kind=='committed'?'committed':'stretch',cur:okrCur(k,V),sc:okrScore(k,V)}));return{...o,ks,sc:okrAvg(ks.map(k=>k.sc)),upd:okrLatest([o,...ks])}});
+ const all=objs.flatMap(o=>o.ks);
+ const started=all.some(k=>k.cur!=null&&okrNum(k.base)!=null&&Math.abs(k.cur-okrNum(k.base))>=.05);
+ all.forEach(k=>k.band=okrBand(k.sc,k.kind,started));objs.forEach(o=>o.band=okrBand(o.sc,'stretch',started));
+ const sc=okrAvg(objs.map(o=>o.sc)),n=b=>all.filter(k=>k.band==b).length;
+ return{V,objs,all,sc,started,band:okrBand(sc,'stretch',started),on:n('good'),mid:n('watch'),off:n('bad'),na:n('na'),base:n('base'),upd:okrLatest([...OKR.o,...OKR.k,OKR.meta||{}]),meta:okrMeta()}}
+const okrB=(m,V)=>V[m]!=null?Math.round(V[m]*10)/10:null;
+function okrDraftModel(){const V=okrValues();OKR.o=OKR_DRAFT.map((o,i)=>({id:'d'+i,type:'o',title:o.t,owner:o.ow,order:i}));OKR.k=OKR_DRAFT.flatMap((o,i)=>o.k.map(([t,m,g,ow,kind],j)=>({id:`d${i}k${j}`,type:'k',o:'d'+i,title:t,metric:m,base:okrB(m,V),target:g,owner:ow,kind,order:j,value:m=='manual'?0:''})));return V}
 
+function okrLive(){let l=document.getElementById('okrLive');if(!l){l=document.createElement('div');l.id='okrLive';l.className='sr';l.setAttribute('role','status');document.body.appendChild(l)}return l}
 function okr(){
- const live=OKR.st=='ready',draft=OKR.st=='none'||OKR.st=='error';
+ okrLive();const draft=okrIsDraft(),live=!draft&&(OKR.st=='ready'||OKR.st=='error');
  if(draft)okrDraftModel();
- const canEdit=live&&OKR.can!==false,M=okrModel(),ed=OKR.edit&&canEdit;
+ const canEdit=OKR.st=='ready'&&OKR.can!==false,M=okrModel(),ed=OKR.edit&&canEdit,mt=M.meta;
+ const chips=!M.all.length?'':!M.started?`<span class="stp na">Cycle not started: ${M.all.length-M.na} key results at their baseline</span>${M.na?`<span class="stp na">${M.na} not available</span>`:''}`
+  :`<span class="stp good">${M.on} on track</span><span class="stp watch">${M.mid} progressing</span><span class="stp bad">${M.off} off track</span>${M.na?`<span class="stp na">${M.na} not available</span>`:''}`;
  const head=`<section class="card"><div class="row" style="gap:18px;flex-wrap:wrap;align-items:center">
-  <div style="flex:0 0 auto;text-align:center">${okrDial(M.sc)}</div>
-  <div style="flex:1 1 320px;min-width:0"><h2 style="margin:0 0 4px">Goals &amp; OKRs</h2>
-   <p class="sm mut" style="margin:0 0 10px;max-width:72ch">Each objective has a few measurable key results. A key result scores from 0 (still at its baseline) to 1.0 (target reached); like Google, a score of <b>0.7 or more counts as success</b>, because targets are set as stretch goals. Data-backed results are measured team-wide over <b>${esc(scopeText())}</b>.</p>
-   <div class="row" style="gap:8px;flex-wrap:wrap"><span class="stp good">${M.on} on track (0.7+)</span><span class="stp watch">${M.mid} progressing (0.4–0.6)</span><span class="stp bad">${M.off} off track (below 0.4)</span>${M.na?`<span class="stp na">${M.na} not measurable yet</span>`:''}</div></div>
-  <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end"><div class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="pri" id="okrDl">Download OKR slide</button>${canEdit?`<button id="okrEd" aria-pressed="${ed}">${ed?'Done editing':'Edit OKRs'}</button>`:''}</div><span id="okrMsg" class="xs mut" aria-live="polite">${esc(OKR.msg)}</span></div></div>
-  ${okrNote(live,draft)}${M.all.length&&M.all.every(k=>k.metric=='manual'||k.cur==null||Math.abs(k.cur-okrNum(k.base))<.05)?`<p class="xs mut" style="margin:8px 0 0">Scores start at 0 because each baseline equals today’s figure for this period. Set the period above to a 2027 month or quarter to see progress against the targets.</p>`:''}</section>`;
- const empty=live&&!M.objs.length?`<section class="card empty"><h2>No OKRs yet</h2><p>Start from the suggested draft built on this dashboard's 2026 figures, or add your own objective.</p>${canEdit?`<div class="row" style="gap:8px;justify-content:center"><button class="pri" id="okrSeed">Start from the suggested draft</button><button id="okrAddO">Add an objective</button></div>`:''}</section>`:'';
+  <div style="flex:0 0 auto;text-align:center">${okrDial(M.sc,M.band)}</div>
+  <div style="flex:1 1 320px;min-width:0"><h2 style="margin:0 0 4px">Goals &amp; OKRs${mt.cycle?` · ${esc(mt.cycle)}`:''}</h2>
+   <p class="sm mut" style="margin:0 0 10px;max-width:72ch">Each objective has a few measurable key results, scored from 0 (still at its baseline) to 1.0 (target reached). <b>Stretch</b> key results succeed at 0.7 or more, as at Google; <b>committed</b> ones, such as the agreed SLA, succeed only at 1.0. Baseline: <b>${esc(mt.basePeriod||'as entered')}</b>. Now: measured team-wide over <b>${esc(scopeText())}</b>.${M.upd?` Last updated ${okrDate(M.upd)}.`:''}</p>
+   <div class="row" style="gap:8px;flex-wrap:wrap">${chips}</div></div>
+  <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end"><div class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="pri" id="okrDl">Download OKR slide</button>${canEdit?`<button id="okrEd">${ed?'Done editing':'Edit OKRs'}</button>`:''}</div><span id="okrMsg" class="xs mut">${esc(OKR.msg)}</span></div></div>
+  ${okrNote(live,draft)}${M.all.length&&!M.started?`<p class="xs mut" style="margin:8px 0 0">Every key result is still at its baseline for this period, so scores read 0. Set the period above to a ${esc(mt.cycle||'2027')} month or quarter to see progress against the targets.</p>`:''}
+  ${ed?`<div class="okr-ed" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><label class="xs mut">OKR cycle (e.g. 2027 or 2027 H1)<input data-okr="meta" data-fd="cycle" value="${esc(mt.cycle||'')}" style="width:100%"></label><label class="xs mut">Baseline period<input data-okr="meta" data-fd="basePeriod" value="${esc(mt.basePeriod||'')}" style="width:100%"></label></div>`:''}</section>`;
+ const empty=OKR.st=='ready'&&!M.objs.length?`<section class="card empty"><h2>No OKRs yet</h2><p>Start from the suggested draft, with baselines taken from this period (${esc(scopeText())}), or add your own objective.</p>${canEdit?`<div class="row" style="gap:8px;justify-content:center"><button class="pri" id="okrSeed">Start from the suggested draft</button><button id="okrAddO">Add an objective</button></div>`:''}</section>`:'';
  const cards=M.objs.map((o,i)=>okrCard(o,i,ed)).join('');
  const add=ed&&M.objs.length?`<div><button id="okrAddO">Add an objective</button></div>`:'';
- const how=`<details class="more card"><summary>How scoring works</summary><div class="sm" style="max-width:80ch"><p>Score = (now − baseline) ÷ (target − baseline), kept between 0 and 1. A key result that should go down (for example breaches) works the same way, because its target is below its baseline. An objective's score is the average of its key results; the overall score is the average of the objectives.</p><p>Baselines in the suggested draft are Jan–Nov 2026, so every score starts near 0 and rises as 2027 data comes in: set the period above to a 2027 quarter for a quarterly check-in. Key results marked "Entered by hand" use the value an owner types in.</p></div></details>`;
+ const how=`<details class="more card"><summary>How scoring works</summary><div class="sm" style="max-width:80ch"><p>Score = (now − baseline) ÷ (target − baseline), kept between 0 and 1. A key result that should go down (for example breaches) works the same way, because its target is below its baseline. An objective's score is the average of its key results; the overall score is the average of the objectives.</p><p><b>Stretch</b> key results: 0.7 or more is on track, 0.4–0.69 progressing, below 0.4 off track. <b>Committed</b> key results: only 1.0 is on track, 0.7–0.99 progressing, below 0.7 off track. Before any figure moves from its baseline, every key result shows "baseline set" instead of a colour.</p><p>Baselines are fixed when the OKRs are started; "Now" follows the period chosen above, so pick a ${esc(mt.cycle||'2027')} quarter for a quarterly check-in. Key results marked "Entered by hand" use the value an owner types in. Figures missing from the data show as "Not available"; nothing is estimated.</p></div></details>`;
  $('#view').innerHTML=`<div class="stack" id="okrv">${head}${empty}${cards}${add}${how}</div>`;
  okrBind();
 }
@@ -846,84 +877,99 @@ function okrNote(live,draft){
  if(OKR.st=='wait')return`<p class="xs mut" style="margin:10px 0 0">Loading the team's OKRs…</p>`;
  if(OKR.st=='slow')return`<p class="xs mut" style="margin:10px 0 0">The saved OKRs can't be reached yet; they will appear when the connection answers.</p>`;
  if(draft)return`<p class="note" style="margin:10px 0 0">${OKR.st=='error'?'The saved OKRs could not be loaded here, so this shows the suggested draft.':'This copy shows the suggested draft. The team’s live OKRs are edited and saved in the dashboard on claude.ai.'}</p>`;
+ if(OKR.st=='error')return`<p class="note" style="margin:10px 0 0">The connection to the saved OKRs was lost: this is the last saved version, and editing is off until the page is reopened.</p>`;
  if(live&&OKR.can===false)return`<p class="xs mut" style="margin:10px 0 0">You can view these OKRs. Ask the owner for Contributor access to edit them.</p>`;
  return'';
 }
-function okrDial(s){const v=s==null?null:Math.round(s*100)/100,c=okrSC(s),a=s==null?0:s,r=46,L=Math.PI*r,len=(a*L).toFixed(1);
- return`<svg viewBox="0 0 120 74" width="150" height="92" role="img" aria-label="Overall OKR score ${v==null?'not measurable yet':v.toFixed(2)}"><path d="M14 64 A46 46 0 0 1 106 64" fill="none" stroke="var(--grid)" stroke-width="12" stroke-linecap="round"/>${s==null||s<.01?'':`<path d="M14 64 A46 46 0 0 1 106 64" fill="none" stroke="${c}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${len} ${L.toFixed(1)}"/>`}
+function okrDial(s,band){const v=s==null?null:Math.round(s*100)/100,c=okrSC(band),a=s==null?0:s,L=Math.PI*46,len=(a*L).toFixed(1);
+ return`<svg viewBox="0 0 120 74" width="150" height="92" role="img" aria-label="Overall OKR score ${v==null?'not available':v.toFixed(2)+' out of 1, '+okrWord(band)+'; 0.7 or more is success for stretch goals'}"><path d="M14 64 A46 46 0 0 1 106 64" fill="none" stroke="var(--grid)" stroke-width="12" stroke-linecap="round"/>${s==null||s<.01?'':`<path d="M14 64 A46 46 0 0 1 106 64" fill="none" stroke="${c}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${len} ${L.toFixed(1)}"/>`}
  <line x1="${(60-38*Math.cos(Math.PI*.7)).toFixed(1)}" y1="${(64-38*Math.sin(Math.PI*.7)).toFixed(1)}" x2="${(60-54*Math.cos(Math.PI*.7)).toFixed(1)}" y2="${(64-54*Math.sin(Math.PI*.7)).toFixed(1)}" stroke="var(--ink)" stroke-width="1.5"/>
- <text x="60" y="58" text-anchor="middle" font-size="22" font-weight="700" fill="${c}">${v==null?'—':v.toFixed(2)}</text><text x="60" y="72" text-anchor="middle" font-size="9" fill="var(--mut)">overall score · 0.7 = success</text></svg>`}
+ <text x="60" y="58" text-anchor="middle" font-size="22" font-weight="700" fill="${c}">${v==null?'n/a':v.toFixed(2)}</text><text x="60" y="72" text-anchor="middle" font-size="9" fill="var(--mut)">${band=='base'?'baseline set':'overall score · 0.7 = success'}</text></svg>`}
+const okrPill=b=>`<span class="stp ${b=='base'?'na':b}">${okrWord(b)}</span>`;
 function okrCard(o,i,ed){
- const rows=o.ks.map(k=>ed?okrEditRow(k):okrRow(k)).join('')||`<p class="sm mut">No key results yet.</p>`;
- const top=ed?`<div class="okr-ed" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,220px) auto;gap:8px;align-items:end">
+ const rows=o.ks.map(k=>ed?okrEditRow(k):okrRow(k)).join('')||`<p class="sm mut">No key results yet.</p>`,t=esc(o.title||'Untitled objective');
+ const top=ed?`<fieldset style="border:0;padding:0;margin:0;min-width:0"><legend class="sr">Objective ${i+1}: ${t}</legend><h3 class="sr">Objective ${i+1}: ${t}</h3><div class="okr-ed" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,220px) auto;gap:8px;align-items:end">
    <label class="xs mut">Objective<input data-okr="${esc(o.id)}" data-fd="title" value="${esc(o.title||'')}" style="width:100%;font-weight:700"></label>
    <label class="xs mut">Owner<input data-okr="${esc(o.id)}" data-fd="owner" value="${esc(o.owner||'')}" style="width:100%"></label>
-   <button class="link" data-okdel="${esc(o.id)}" data-okt="o">${OKR.confirm==o.id?'Confirm: delete objective and its key results':'Delete objective'}</button></div>`
-  :`<div class="row" style="gap:12px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1 1 300px;min-width:0"><div class="xs mut">Objective ${i+1}${o.owner?` · ${esc(o.owner)}`:''}</div><h3 style="margin:2px 0 0;font-size:18px">${esc(o.title||'Untitled objective')}</h3></div>
-   <div style="text-align:right"><div style="font-size:28px;font-weight:700;color:${okrSC(o.sc)};line-height:1">${o.sc==null?'—':o.sc.toFixed(2)}</div><span class="stp ${okrCol(o.sc)}">${o.sc==null?'not measurable':o.sc>=.7?'on track':o.sc>=.4?'progressing':'off track'}</span></div></div>`;
- return`<section class="card" style="border-top:4px solid ${okrSC(o.sc)}">${top}<div class="ibox" style="margin-top:12px;display:flex;flex-direction:column;gap:14px">${rows}${ed?`<div><button class="link" data-okaddk="${esc(o.id)}">+ Add a key result</button></div>`:''}</div></section>`}
-function okrRow(k){const m=OKMK[k.metric]||OKMK.manual,b=okrNum(k.base),t=okrNum(k.target),pc=k.sc==null?0:k.sc*100;
+   <button class="link" data-okdel="${esc(o.id)}" data-okt="o" aria-label="${OKR.confirm==o.id?'Confirm: delete':'Delete'} objective ${t} and its key results">${OKR.confirm==o.id?'Confirm: delete objective and its key results':'Delete objective'}</button></div></fieldset>`
+  :`<div class="row" style="gap:12px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1 1 300px;min-width:0"><div class="xs mut">Objective ${i+1}${o.owner?` · Accountable: ${esc(o.owner)}`:''}${o.upd?` · Updated ${okrDate(o.upd)}`:''}</div><h3 style="margin:2px 0 0;font-size:18px">${t}</h3></div>
+   <div style="text-align:right"><div style="font-size:28px;font-weight:700;color:${okrSC(o.band)};line-height:1">${okrS(o.sc)}</div>${okrPill(o.band)}</div></div>`;
+ return`<section class="card" style="border-top:4px solid ${okrSC(o.band)}">${top}<div class="ibox" style="margin-top:12px;display:flex;flex-direction:column;gap:14px">${rows}${ed?`<div><button class="link" data-okaddk="${esc(o.id)}" aria-label="Add a key result to ${t}">+ Add a key result</button></div>`:''}</div></section>`}
+function okrRow(k){const m=OKMK[k.metric]||OKMK.manual,b=okrNum(k.base),t=okrNum(k.target),pc=k.sc==null?0:k.sc*100,tt=esc(k.title||m.l);
  const src=k.metric=='manual'?'Entered by hand':'Measured: '+m.l;
- return`<div style="display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:4px 14px;align-items:center">
-  <div style="min-width:0"><div style="font-weight:600">${esc(k.title||m.l)}</div><div class="xs mut">${esc(k.owner||'No owner')} · ${esc(src)}${k.metric=='a85'&&b!=null?` · of ${OKR_A85N()}`:''}</div></div>
-  <div style="grid-row:span 2;text-align:right;font-size:22px;font-weight:700;color:${okrSC(k.sc)}" aria-label="Score ${k.sc==null?'not measurable':k.sc.toFixed(1)}">${k.sc==null?'n/a':k.sc.toFixed(1)}</div>
-  <div style="min-width:0"><div style="position:relative;height:10px;border-radius:5px;background:var(--grid);overflow:hidden" role="img" aria-label="${esc(k.title||m.l)}: ${Math.round(pc)}% of the way from baseline to target"><div style="position:absolute;inset:0 auto 0 0;width:${pc.toFixed(1)}%;background:${okrSC(k.sc)};border-radius:5px"></div><div style="position:absolute;top:0;bottom:0;left:70%;border-left:2px solid var(--page)"></div></div>
+ return`<div style="display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:4px 14px;align-items:center">
+  <div style="min-width:0"><div style="font-weight:600">${tt}</div><div class="xs mut">${esc(k.owner||'No owner')} · ${k.kind=='committed'?'Committed':'Stretch'} · ${esc(src)}</div></div>
+  <div style="grid-row:span 2;text-align:right"><div style="font-size:22px;font-weight:700;color:${okrSC(k.band)};line-height:1.1">${okrS(k.sc)}<span class="sr"> score</span></div><div class="xs" style="color:${okrSC(k.band)};font-weight:600">${okrWord(k.band)}</div></div>
+  <div style="min-width:0"><div style="position:relative;height:10px;border-radius:5px;background:var(--grid);overflow:hidden" aria-hidden="true"><div style="position:absolute;inset:0 auto 0 0;width:${pc.toFixed(1)}%;background:${okrSC(k.band)};border-radius:5px"></div><div style="position:absolute;top:0;bottom:0;left:${k.kind=='committed'?'99.4':'70'}%;border-left:2px solid var(--ink);opacity:.5"></div></div>
   <div class="xs mut" style="display:flex;justify-content:space-between;gap:8px;margin-top:3px;flex-wrap:wrap"><span>Baseline ${okrF(b,k)}</span><span><b style="color:var(--ink)">Now ${okrF(k.cur,k)}</b></span><span>Target ${okrF(t,k)}</span></div>${k.note?`<div class="xs" style="margin-top:4px">${esc(k.note)}</div>`:''}</div></div>`}
-const OKR_A85N=()=>{try{return okrValues().a85n}catch(e){return'?'}};
-function okrEditRow(k){const id=esc(k.id),f=(fd,v,w,t='text')=>`<input data-okr="${id}" data-fd="${fd}" type="${t}" ${t=='number'?'step="any" inputmode="decimal"':''} value="${esc(v??'')}" style="width:100%">`;
- return`<div class="okr-ed" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;align-items:end;padding-bottom:12px;border-bottom:1px solid var(--line)">
+function okrEditRow(k){const id=esc(k.id),m=OKMK[k.metric]||OKMK.manual,u=m.u?` (${m.u})`:'',tt=esc(k.title||'Untitled key result'),f=(fd,v,t='text')=>`<input data-okr="${id}" data-fd="${fd}" type="${t}" ${t=='number'?'step="any" inputmode="decimal"':''} value="${esc(v??'')}" style="width:100%">`;
+ return`<fieldset style="border:0;padding:0 0 12px;margin:0;min-width:0;border-bottom:1px solid var(--line)"><legend class="sr">Key result: ${tt}</legend><div class="okr-ed" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;align-items:end">
   <label class="xs mut" style="grid-column:1/-1">Key result${f('title',k.title)}</label>
-  <label class="xs mut">Measured by<select data-okr="${id}" data-fd="metric">${OKM.map(m=>`<option value="${m.k}"${m.k==k.metric?' selected':''}>${esc(m.l)}</option>`).join('')}</select></label>
-  <label class="xs mut">Baseline${f('base',k.base,0,'number')}</label>
-  <label class="xs mut">Target${f('target',k.target,0,'number')}</label>
-  ${k.metric=='manual'?`<label class="xs mut">Value now${f('value',k.value,0,'number')}</label>`:`<div class="xs mut">Now: <b style="color:var(--ink)">${okrF(k.cur,k)}</b><br><button class="link xs" data-okbase="${id}" style="padding:2px 0">Use as baseline</button></div>`}
+  <label class="xs mut">Measured by<select data-okr="${id}" data-fd="metric">${OKM.map(o=>`<option value="${o.k}"${o.k==k.metric?' selected':''}>${esc(o.l)}</option>`).join('')}</select></label>
+  <label class="xs mut">Type<select data-okr="${id}" data-fd="kind"><option value="stretch"${k.kind!='committed'?' selected':''}>Stretch (0.7 = success)</option><option value="committed"${k.kind=='committed'?' selected':''}>Committed (1.0 = success)</option></select></label>
+  <label class="xs mut">Baseline${u}${f('base',k.base,'number')}</label>
+  <label class="xs mut">Target${u}${f('target',k.target,'number')}</label>
+  ${k.metric=='manual'?`<label class="xs mut">Value now${f('value',k.value,'number')}</label>`:`<div class="xs mut">Now: <b style="color:var(--ink)">${okrF(k.cur,k)}</b><br><button class="link xs" data-okbase="${id}" style="padding:2px 0" aria-label="Use today's figure as the baseline for ${tt}">Use as baseline</button></div>`}
   <label class="xs mut">Owner${f('owner',k.owner)}</label>
   <label class="xs mut" style="grid-column:1/-1">Note or next step${f('note',k.note)}</label>
-  <div><button class="link xs" data-okdel="${id}" data-okt="k">${OKR.confirm==k.id?'Confirm delete':'Delete key result'}</button></div></div>`}
+  <div><button class="link xs" data-okdel="${id}" data-okt="k" aria-label="${OKR.confirm==k.id?'Confirm: delete':'Delete'} key result ${tt}">${OKR.confirm==k.id?'Confirm delete':'Delete key result'}</button></div></div></fieldset>`}
 
-// ---------- saving: one write at a time per document ----------
-function okrWrite(id,fn){const p=(OKR.q.get(id)||Promise.resolve()).then(fn).then(()=>okrSay('Saved.'),e=>{if(e?.code=='invalid_argument'&&OKR.can==null){OKR.can=false;OKR.edit=false}okrSay(e?.code=='quota_exceeded'?'Could not save: the shared storage is full.':'Could not save this change'+(e?.code?` (${e.code})`:'')+'.');render()});OKR.q.set(id,p.catch(()=>{}));return p}
-function okrSay(t){OKR.msg=t;const m=$('#okrMsg');if(m)m.textContent=t}
+// ---------- saving: one write at a time per document; resolves true when saved ----------
+function okrWrite(id,fn){const p=(OKR.q.get(id)||Promise.resolve()).then(fn).then(()=>{okrSay('Saved.');return true},e=>{if(e?.code=='invalid_argument'&&OKR.can==null){OKR.can=false;OKR.edit=false}okrSay(e?.code=='quota_exceeded'?'Could not save: the shared storage is full.':'Could not save this change'+(e?.code?` (${e.code})`:'')+'.');okrRender();return false});OKR.q.set(id,p);return p}
+function okrSay(t){OKR.msg=t;const m=$('#okrMsg');if(m)m.textContent=t;const l=okrLive();l.textContent='';setTimeout(()=>{l.textContent=t},30)}
 const okrNewId=p=>p+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-function okrSave(el){const id=el.dataset.okr,fd=el.dataset.fd,doc=[...OKR.o,...OKR.k].find(x=>x.id==id);if(!doc||!OKR.db)return;
+const okrNow=()=>new Date().toISOString();
+function okrSave(el){const id=el.dataset.okr,fd=el.dataset.fd;if(!OKR.db)return;
  let v=el.value;if(el.type=='number')v=el.value===''?null:+el.value;else v=v.trim().slice(0,300);
+ if(id=='meta'){const cur=OKR.meta||{};if((cur[fd]??'')===(v??''))return;const d={...OKR_META0,...cur,type:'m',[fd]:v,updated:okrNow()};delete d.id;OKR.meta={...d,id:'meta'};okrWrite('meta',()=>OKR.db.doc('okr/meta').set(d));return}
+ const doc=[...OKR.o,...OKR.k].find(x=>x.id==id);if(!doc)return;
  if((doc[fd]??null)===(v??null))return;
- const ch={[fd]:v,updated:new Date().toISOString()};
- if(fd=='metric'&&v!='manual'&&OKMK[v]&&(doc.base==null||doc.base==='')){const cur=okrValues()[v];if(cur!=null)ch.base=Math.round(cur*10)/10}
- Object.assign(doc,ch);okrWrite(id,()=>OKR.db.doc('okr/'+id).update(ch));if(fd=='metric')render()}
+ const ch={[fd]:v,updated:okrNow()};
+ // switching to a measured figure: start its baseline from today's value
+ if(fd=='metric'&&v!='manual'&&OKMK[v]&&(doc.metric=='manual'||doc.base==null||doc.base==='')){const cur=okrValues()[v];if(cur!=null)ch.base=Math.round(cur*10)/10}
+ Object.assign(doc,ch);okrWrite(id,()=>OKR.db.doc('okr/'+id).update(ch));if(fd=='metric'||fd=='kind')okrRender()}
 async function okrSeed(){const db=OKR.db;if(!db)return;const V=okrValues();okrSay('Adding the suggested draft…');
- for(const[i,o]of OKR_DRAFT.entries()){const oid=okrNewId('o');await okrWrite(oid,()=>db.doc('okr/'+oid).set({type:'o',title:o.t,owner:o.ow,order:i,updated:new Date().toISOString()}));
-  for(const[j,[t,m,b,g,ow]]of o.k.entries()){const kid=okrNewId('k');await okrWrite(kid,()=>db.doc('okr/'+kid).set({type:'k',o:oid,title:t,metric:m,base:okrB(b,m,V),target:g,owner:ow,value:m=='manual'?0:null,note:'',order:j,updated:new Date().toISOString()}))}}}
-const live0=()=>OKR.st=='ready';
+ if(!OKR.meta){const d={...OKR_META0,type:'m',basePeriod:scopeText(),updated:okrNow()};if(!await okrWrite('meta',()=>db.doc('okr/meta').set(d)))return}
+ for(const[i,o]of OKR_DRAFT.entries()){const oid=okrNewId('o');if(!await okrWrite(oid,()=>db.doc('okr/'+oid).set({type:'o',title:o.t,owner:o.ow,order:i,updated:okrNow()})))return;
+  for(const[j,[t,m,g,ow,kind]]of o.k.entries()){const kid=okrNewId('k');if(!await okrWrite(kid,()=>db.doc('okr/'+kid).set({type:'k',o:oid,title:t,metric:m,base:okrB(m,V),target:g,owner:ow,kind,value:m=='manual'?0:null,note:'',order:j,updated:okrNow()})))return}}
+ okrSay('Suggested draft added.')}
 function okrBind(){
  const v=$('#okrv');if(!v)return;
- $('#okrDl')?.addEventListener('click',async e=>{const b=e.currentTarget;if(live0()&&!OKR.o.length){okrSay('Add or start the OKRs first, then download the slide.');return}b.disabled=true;try{await buildSlides('okr',$('#okrMsg'))}catch(x){okrSay('Could not build the slide: '+(x?.message||x))}finally{b.disabled=false}});
- $('#okrEd')?.addEventListener('click',()=>{OKR.edit=!OKR.edit;OKR.confirm='';render()});
+ $('#okrDl')?.addEventListener('click',async e=>{const b=e.currentTarget;if(b.getAttribute('aria-disabled')=='true')return;if(OKR.st=='ready'&&!OKR.o.length){okrSay('Add or start the OKRs first, then download the slide.');return}
+  b.setAttribute('aria-disabled','true');try{await buildSlides('okr',$('#okrMsg'));okrSay($('#okrMsg').textContent)}catch(x){okrSay('Could not build the slide: '+(x?.message||x))}finally{b.removeAttribute('aria-disabled')}});
+ $('#okrEd')?.addEventListener('click',()=>{OKR.edit=!OKR.edit;OKR.confirm='';okrRender('#okrEd');okrSay(OKR.edit?'Editing on. Changes save as you leave each field.':'Editing off.')});
  $('#okrSeed')?.addEventListener('click',e=>{e.target.disabled=true;okrSeed()});
- v.querySelectorAll('#okrAddO').forEach(b=>b.addEventListener('click',()=>{const id=okrNewId('o'),d={type:'o',title:'New objective',owner:'',order:OKR.o.length,updated:new Date().toISOString()};OKR.edit=true;OKR.o.push({id,...d});okrWrite(id,()=>OKR.db.doc('okr/'+id).set(d));render()}));
- v.querySelectorAll('[data-okaddk]').forEach(b=>b.addEventListener('click',()=>{const o=b.dataset.okaddk,id=okrNewId('k'),d={type:'k',o,title:'New key result',metric:'manual',base:0,target:100,value:0,owner:'',note:'',order:OKR.k.filter(k=>k.o==o).length,updated:new Date().toISOString()};OKR.k.push({id,...d});okrWrite(id,()=>OKR.db.doc('okr/'+id).set(d));render()}));
- v.querySelectorAll('[data-okdel]').forEach(b=>b.addEventListener('click',()=>{const id=b.dataset.okdel;if(OKR.confirm!=id){OKR.confirm=id;render();return}OKR.confirm='';
-  const ids=b.dataset.okt=='o'?[id,...OKR.k.filter(k=>k.o==id).map(k=>k.id)]:[id];OKR.o=OKR.o.filter(x=>!ids.includes(x.id));OKR.k=OKR.k.filter(x=>!ids.includes(x.id));ids.forEach(x=>okrWrite(x,()=>OKR.db.doc('okr/'+x).delete()));render()}));
- v.querySelectorAll('[data-okbase]').forEach(b=>b.addEventListener('click',()=>{const k=OKR.k.find(x=>x.id==b.dataset.okbase);if(!k)return;const cur=okrValues()[k.metric];if(cur==null)return;const ch={base:Math.round(cur*10)/10,updated:new Date().toISOString()};Object.assign(k,ch);okrWrite(k.id,()=>OKR.db.doc('okr/'+k.id).update(ch));render()}));
+ v.querySelectorAll('#okrAddO').forEach(b=>b.addEventListener('click',()=>{const id=okrNewId('o'),d={type:'o',title:'New objective',owner:'',order:OKR.o.length,updated:okrNow()};OKR.edit=true;OKR.o.push({id,...d});okrWrite(id,()=>OKR.db.doc('okr/'+id).set(d));okrRender(`[data-okr="${id}"][data-fd="title"]`)}));
+ v.querySelectorAll('[data-okaddk]').forEach(b=>b.addEventListener('click',()=>{const o=b.dataset.okaddk,id=okrNewId('k'),d={type:'k',o,title:'New key result',metric:'manual',kind:'stretch',base:0,target:100,value:0,owner:'',note:'',order:OKR.k.filter(k=>k.o==o).length,updated:okrNow()};OKR.k.push({id,...d});okrWrite(id,()=>OKR.db.doc('okr/'+id).set(d));okrRender(`[data-okr="${id}"][data-fd="title"]`)}));
+ v.querySelectorAll('[data-okdel]').forEach(b=>b.addEventListener('click',()=>{const id=b.dataset.okdel,isO=b.dataset.okt=='o',it=(isO?OKR.o:OKR.k).find(x=>x.id==id),nm=it?.title||'this item';
+  if(OKR.confirm!=id){OKR.confirm=id;okrRender(`[data-okdel="${id}"]`);okrSay(`Select the button again to delete "${nm}"${isO?' and its key results':''}.`);return}OKR.confirm='';
+  const ids=isO?[id,...OKR.k.filter(k=>k.o==id).map(k=>k.id)]:[id];OKR.o=OKR.o.filter(x=>!ids.includes(x.id));OKR.k=OKR.k.filter(x=>!ids.includes(x.id));ids.forEach(x=>okrWrite(x,()=>OKR.db.doc('okr/'+x).delete()));okrRender('#okrEd');okrSay(`Deleted "${nm}".`)}));
+ v.querySelectorAll('[data-okbase]').forEach(b=>b.addEventListener('click',()=>{const k=OKR.k.find(x=>x.id==b.dataset.okbase);if(!k)return;const cur=okrValues()[k.metric];if(cur==null){okrSay('Today’s figure is not available for this period.');return}const ch={base:Math.round(cur*10)/10,updated:okrNow()};Object.assign(k,ch);okrWrite(k.id,()=>OKR.db.doc('okr/'+k.id).update(ch));okrRender()}));
  v.querySelectorAll('[data-okr]').forEach(el=>el.addEventListener('change',()=>okrSave(el)));
- v.addEventListener('focusout',()=>setTimeout(()=>{if(OKR.dirty&&!(document.activeElement?.closest?.('#okrv')&&/INPUT|SELECT/.test(document.activeElement.tagName))){OKR.dirty=false;render()}},0));
+ // data that arrived while someone was typing: show it once focus leaves the OKR tab's fields
+ v.addEventListener('focusout',e=>{const to=e.relatedTarget;if(OKR.dirty&&!(to&&to.closest&&to.closest('#okrv'))){setTimeout(()=>{if(OKR.dirty){OKR.dirty=false;okrRender()}},0)}});
 }
 
 // ---------- OKR slide ----------
-function okrSlide(p,logo){const M=okrModel(),s=p.addSlide();
- const st=M.sc==null?null:M.sc>=.7?{t:'On track',c:SC.ok,f:'E3F1E8'}:M.sc>=.4?{t:'Progressing',c:SC.warn,f:SC.amberL}:{t:'Off track',c:SC.bad,f:SC.badL};
- sFrame(p,s,logo,'Goals & OKRs',`Team objectives and key results · measured over ${scopeText()}${M.na?` · ${M.na} key result${M.na>1?'s':''} not available in this period`:''}`,st);
- const sc=x=>x==null?SC.ter:x>=.7?SC.ok:x>=.4?SC.warn:SC.bad;
- sTiles(p,s,[{l:'Overall OKR score',v:M.sc==null?'n/a':M.sc.toFixed(2),vc:sc(M.sc),c:sc(M.sc),d:'0.7 or more counts as success'},
-  {l:'On track',v:String(M.on),c:SC.ok,d:'key results scoring 0.7+'},{l:'Progressing',v:String(M.mid),c:SC.amber,d:'key results scoring 0.4–0.6'},
-  {l:'Off track',v:String(M.off),c:SC.bad,d:'key results below 0.4'},{l:'Objectives',v:String(M.objs.length),c:SC.acc,d:`${M.all.length} key results`}]);
- const rows=[];M.objs.forEach((o,i)=>{rows.push([{text:`Objective ${i+1}: ${o.title||''}${o.owner?'  ·  '+o.owner:''}`,options:{colspan:5,bold:true,color:SC.acc,fill:{color:SC.accL}}},{text:o.sc==null?'—':o.sc.toFixed(2),options:{bold:true,align:'right',color:sc(o.sc),fill:{color:SC.accL}}}]);
-  o.ks.forEach(k=>rows.push([{text:k.title||''},{text:k.owner||'',options:{color:SC.mut}},sNum(okrF(k.base,k),{color:SC.mut}),sNum(okrF(k.cur,k),{bold:true}),sNum(okrF(k.target,k)),sNum(k.sc==null?'n/a':k.sc.toFixed(1),{bold:true,color:sc(k.sc)})]))});
- const max=14,cut=rows.length>max;sTable(p,s,0.4,2.62,12.53,4.36,'Key results',['Key result','Owner','Baseline','Now','Target','Score'],rows.slice(0,max),[5.6,2.0,1.15,1.15,1.15,1.2]);
- if(cut)s.addText(`${rows.length-max} more rows in the dashboard`,{x:0.4,y:6.78,w:6,h:0.22,fontFace:SF,fontSize:8,color:SC.ter,margin:0})}
+const okrCut=(t,n)=>{t=String(t||'');return t.length>n?t.slice(0,n-1)+'…':t};
+function okrSlide(p,logo){const M=okrModel(),s=p.addSlide(),mt=M.meta,draft=okrIsDraft();
+ const st={good:{t:'On track',c:SC.ok,f:'E3F1E8'},watch:{t:'Progressing',c:SC.warn,f:SC.amberL},bad:{t:'Off track',c:SC.bad,f:SC.badL},base:{t:'Baseline set',c:SC.ter,f:SC.page},na:null}[M.band];
+ sFrame(p,s,logo,`Goals & OKRs${mt.cycle?' · '+mt.cycle:''}`,`${draft?'Suggested draft · ':''}Baseline ${mt.basePeriod||'as entered'} · now measured over ${scopeText()}${M.na?` · ${M.na} not available`:''}`,st);
+ const col=b=>({good:SC.ok,watch:SC.warn,bad:SC.bad,base:SC.ter,na:SC.ter})[b];
+ sTiles(p,s,M.started?[{l:'Overall OKR score',v:okrS(M.sc),vc:col(M.band),c:col(M.band),d:'0.7 or more counts as success'},
+  {l:'On track',v:String(M.on),c:SC.ok,d:'stretch 0.7+ · committed 1.0'},{l:'Progressing',v:String(M.mid),c:SC.amber,d:'stretch 0.4–0.69 · committed 0.7–0.99'},
+  {l:'Off track',v:String(M.off),c:SC.bad,d:'below the progressing band'},{l:'Objectives',v:String(M.objs.length),c:SC.acc,d:`${M.all.length} key results`}]
+  :[{l:'Overall OKR score',v:okrS(M.sc),vc:SC.ter,c:SC.ter,d:'cycle not started'},{l:'Key results at baseline',v:String(M.base),c:SC.ter,d:'progress shows once figures move'},
+  {l:'Committed',v:String(M.all.filter(k=>k.kind=='committed').length),c:SC.acc,d:'only 1.0 counts as success'},{l:'Stretch',v:String(M.all.filter(k=>k.kind!='committed').length),c:SC.amber,d:'0.7 or more counts as success'},
+  {l:'Objectives',v:String(M.objs.length),c:SC.acc,d:`${M.all.length} key results`}]);
+ const rows=[];M.objs.forEach((o,i)=>{rows.push([{text:okrCut(`Objective ${i+1}: ${o.title||''}${o.owner?'  ·  Accountable: '+o.owner:''}`,110),options:{colspan:6,bold:true,color:SC.acc,fill:{color:SC.accL}}},{text:okrS(o.sc),options:{bold:true,align:'right',color:col(o.band),fill:{color:SC.accL}}}]);
+  o.ks.forEach(k=>rows.push([{text:okrCut(k.title,72)},{text:okrCut(k.owner,22),options:{color:SC.mut}},{text:k.kind=='committed'?'Committed':'Stretch',options:{color:SC.mut}},sNum(okrF(k.base,k),{color:SC.mut}),sNum(okrF(k.cur,k),{bold:true}),sNum(okrF(k.target,k)),sNum(okrS(k.sc),{bold:true,color:col(k.band)})]))});
+ const max=15,cut=rows.length>max,shown=rows.slice(0,max);
+ sBox(p,s,0.4,2.62,12.53,4.36,`Key results${M.upd?` · last updated ${okrDate(M.upd)}`:''}${cut?` · first ${max} rows; ${rows.length-max} more in the dashboard`:''}`);
+ s.addTable([['Key result','Owner','Type','Baseline','Now','Target','Score'].map(sTh),...shown],{x:0.54,y:3.08,w:12.25,colW:[5.0,1.75,1.0,1.1,1.1,1.1,1.2],fontFace:SF,fontSize:9,color:SC.ink,border:{type:'solid',pt:0.5,color:SC.line},fill:{color:'FFFFFF'},rowH:0.245,margin:[1,5,1,5],autoPage:false})}
 
-// the All deck: saved OKRs when there are any; the suggested draft where nothing can be saved
-function okrForDeck(){if(OKR.st=='none'||OKR.st=='error')okrDraftModel();return OKR.o.length>0}
+// the All deck and the Overview button: saved OKRs when there are any; the suggested draft where nothing saved can be shown
+function okrForDeck(){if(okrIsDraft())okrDraftModel();return OKR.o.length>0}
 
 okrBoot();
 // ---------- upload: Excel / CSV ----------
