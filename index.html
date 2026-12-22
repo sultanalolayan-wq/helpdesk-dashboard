@@ -744,19 +744,19 @@ function agentSlide(p,logo,d,r){const s=p.addSlide(),g=r.g,ranked=d.R2.rows.filt
 async function buildSlides(which,msg){const set=t=>{if(msg)msg.textContent=t};
  set('Loading the slide builder…');let P;try{P=await loadPptx()}catch(e){set(e.message);return}
  set('Building slides…');const d=slideData(),logo=await logoPng(),p=new P();p.layout='LAYOUT_WIDE';p.title='Help desk performance';p.company='Petrolube';
- let name;
+ let name,extra=0;
  if(which=='team'){teamSlide(p,logo,d);name='team'}
  else if(which=='okr'){okrSlide(p,logo);name='goals-okrs'}
- else if(which=='all'){teamSlide(p,logo,d);d.agents.forEach(r=>agentSlide(p,logo,d,r));name='team-and-agents'}
+ else if(which=='all'){teamSlide(p,logo,d);if(okrForDeck()){okrSlide(p,logo);extra=1}d.agents.forEach(r=>agentSlide(p,logo,d,r));name='team-and-agents'}
  else{const r=d.agents.find(x=>x.a==+which);if(!r){set('No requests for this agent in the current filter.');return}agentSlide(p,logo,d,r);name=r.n.replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').toLowerCase()}
  const blob=await p.write({outputType:'blob'}),fn=`helpdesk-${name}-${d.scope.replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').toLowerCase()}.pptx`;
  try{if(await saveFile(fn,blob)!='saved'){set('Downloads are not available in this view. Open the dashboard in a browser to save slides.');return}
- set(`Saved ${which=='all'?1+d.agents.length+' slides':'the slide'}.`)}
+ set(`Saved ${which=='all'?1+extra+d.agents.length+' slides':'the slide'}.`)}
  catch(e){set(e?.code=='declined'?'Download was declined.':e?.code=='rate_limited'?'Another download is waiting; try again in a moment.':'Could not save the slide'+(e?.message?': '+e.message:'.'))}}
 
 function slideBar(){setTimeout(bindSlideBar);const ags=[...group(filt({ag:-1}),r=>r.a)].map(([a,rs])=>[a,D.agents[a],rs.length]).sort((x,y)=>y[2]-x[2]);
  return`<section class="card slidebar"><div class="row" style="gap:10px;flex-wrap:wrap;align-items:center"><b style="font-size:14px">Performance slides</b><span class="sm mut">PowerPoint, same theme and numbers as this dashboard, for the current period and filters</span>
- <span style="flex:1"></span><label class="sr" for="slSel">Slide to download</label><select id="slSel"><option value="team">Team overview</option><option value="okr"${S.v=='okr'?' selected':''}>Goals &amp; OKRs</option>${ags.map(([a,n])=>`<option value="${a}"${S.ag==a?' selected':''}>${esc(n)}</option>`).join('')}<option value="all">All: team + every agent</option></select>
+ <span style="flex:1"></span><label class="sr" for="slSel">Slide to download</label><select id="slSel"><option value="team">Team overview</option><option value="okr"${S.v=='okr'?' selected':''}>Goals &amp; OKRs</option>${ags.map(([a,n])=>`<option value="${a}"${S.ag==a?' selected':''}>${esc(n)}</option>`).join('')}<option value="all">All: team, goals &amp; OKRs, every agent</option></select>
  <button class="pri" id="slGo">Download slide</button><span id="slMsg" class="xs mut" aria-live="polite"></span></div></section>`}
 function bindSlideBar(){const b=$('#slGo');if(!b)return;const sel=$('#slSel');const lab=()=>b.textContent=sel.value=='all'?'Download slides':'Download slide';sel.onchange=lab;lab();
  b.onclick=async()=>{b.disabled=true;try{await buildSlides(sel.value,$('#slMsg'))}catch(e){$('#slMsg').textContent='Could not build the slide: '+(e?.message||e);console.error(e)}finally{b.disabled=false}}}
@@ -919,6 +919,9 @@ function okrSlide(p,logo){const M=okrModel(),s=p.addSlide();
   o.ks.forEach(k=>rows.push([{text:k.title||''},{text:k.owner||'',options:{color:SC.mut}},sNum(okrF(k.base,k),{color:SC.mut}),sNum(okrF(k.cur,k),{bold:true}),sNum(okrF(k.target,k)),sNum(k.sc==null?'—':k.sc.toFixed(1),{bold:true,color:sc(k.sc)})]))});
  const max=14,cut=rows.length>max;sTable(p,s,0.4,2.62,12.53,4.36,'Key results',['Key result','Owner','Baseline','Now','Target','Score'],rows.slice(0,max),[5.6,2.0,1.15,1.15,1.15,1.2]);
  if(cut)s.addText(`${rows.length-max} more rows in the dashboard`,{x:0.4,y:6.78,w:6,h:0.22,fontFace:SF,fontSize:8,color:SC.ter,margin:0})}
+
+// the All deck: saved OKRs when there are any; the suggested draft where nothing can be saved
+function okrForDeck(){if(OKR.st=='none'||OKR.st=='error')okrDraftModel();return OKR.o.length>0}
 
 okrBoot();
 // ---------- upload: Excel / CSV ----------
